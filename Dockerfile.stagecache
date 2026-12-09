@@ -1,0 +1,13 @@
+FROM rust:slim-trixie AS builder
+RUN apt-get update && apt-get install -y build-essential cmake libssl-dev libcurl4-openssl-dev pkg-config protobuf-compiler
+WORKDIR /usr/src/floci-duck
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+# -j3: the bundled DuckDB C++ build exhausts a 4 GB Docker VM at full parallelism.
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/src/floci-duck/target \
+    cargo build --release -j 3 && strip target/release/floci-duck && cp target/release/floci-duck /floci-duck
+
+FROM gcr.io/distroless/cc-debian13
+COPY --from=builder --chmod=0755 /floci-duck /floci-duck
+EXPOSE 3000
+ENTRYPOINT ["/floci-duck"]

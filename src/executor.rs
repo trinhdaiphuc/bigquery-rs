@@ -1813,7 +1813,7 @@ pub fn execute_query_returning(req: QueryRequest) -> anyhow::Result<QueryOutput>
     if let Some(setup) = &req.setup_sql {
         if !setup.trim().is_empty() {
             info!("Executing setup SQL");
-            conn.execute_batch(setup)?;
+            crate::stage_cache::run_setup(&conn, setup)?;
         }
     }
 
