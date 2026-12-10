@@ -7,7 +7,8 @@ services:
       dockerfile: Dockerfile.stagecache
       args:
         JOBS: 2
-    image: bigquery-rs:local
+    # Pinned release from .github/workflows/release.yml; `build` makes it locally when not pulled.
+    image: ghcr.io/trinhdaiphuc/bigquery-rs:0.0.1
     environment:
       FLOCI_DUCK_PORT: "4588"
       FLOCI_DUCK_DATA: /data
