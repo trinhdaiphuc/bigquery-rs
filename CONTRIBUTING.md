@@ -47,9 +47,6 @@ The `duck-test` CLI runs the integration suites against a running floci-duck ser
 `jq` and `curl`, plus the `aws` CLI for the `init`, `parquet` and `validate` suites:
 
 ```bash
-# Bring up the infrastructure and create the S3 resources
-make dev-infra
-
 # Start floci-duck (or: docker-compose up)
 make run
 

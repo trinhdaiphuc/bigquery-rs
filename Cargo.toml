@@ -8,11 +8,13 @@ axum = "0.8.9"
 tokio = { version = "1.52.3", features = ["full"] }
 duckdb = { version = "1.10504.0", features = ["bundled", "parquet", "json", "extensions-full", "vscalar"] }
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = { version = "1.0.150", features = ["preserve_order"] }
+serde_json = { version = "1.0.150", features = ["preserve_order", "arbitrary_precision"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 anyhow = "1.0.103"
 base64 = "0.22.1"
+regex = "1"
+indexmap = { version = "2.14.0", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "fast-rng"] }
 # Pinned exactly: this fork carries one upstream fix (seiflotfy/rust-farmhash#16) and has a
 # single release, so a later one must not arrive silently through `cargo update`.

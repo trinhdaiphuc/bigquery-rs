@@ -321,9 +321,6 @@ If the header is omitted, a UUID v4 is generated automatically.
 #### Quick start
 
 ```bash
-# Bring up infrastructure and create S3 resources
-make dev-infra
-
 # Run all test suites
 ./duck-test all
 

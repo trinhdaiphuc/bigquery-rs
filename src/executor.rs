@@ -1567,7 +1567,7 @@ fn apply_variables(sql: &str, variables: &std::collections::HashMap<String, Stri
 /// A per-request DuckDB database with the crate's connection on it. The database is opened through
 /// the C API because the HLL aggregates are registered on it: registration lives in the database
 /// catalog, and the crate keeps its connection handle private.
-struct Database {
+pub(crate) struct Database {
     connection: Connection,
     // Declared after `connection` so the fields drop in order: the connection is disconnected
     // before the database is closed.
@@ -1575,6 +1575,9 @@ struct Database {
 }
 
 struct RawDatabase(duckdb::ffi::duckdb_database);
+
+// SAFETY: a DuckDB database handle may be used from any thread; the store only reaches it behind a Mutex.
+unsafe impl Send for RawDatabase {}
 
 impl Drop for RawDatabase {
     fn drop(&mut self) {
@@ -1591,10 +1594,18 @@ impl std::ops::Deref for Database {
 }
 
 fn open_conn() -> anyhow::Result<Database> {
+    open_database(None)
+}
+
+pub(crate) fn open_database(path: Option<&std::path::Path>) -> anyhow::Result<Database> {
+    let c_path = path
+        .map(|p| std::ffi::CString::new(p.to_string_lossy().as_bytes()))
+        .transpose()?;
     let database = unsafe {
         let mut handle: duckdb::ffi::duckdb_database = std::ptr::null_mut();
-        if duckdb::ffi::duckdb_open(std::ptr::null(), &mut handle) != duckdb::ffi::DuckDBSuccess {
-            anyhow::bail!("could not open the in-memory DuckDB database");
+        let raw = c_path.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
+        if duckdb::ffi::duckdb_open(raw, &mut handle) != duckdb::ffi::DuckDBSuccess {
+            anyhow::bail!("could not open the DuckDB database {:?}", path);
         }
         handle
     };
@@ -1607,7 +1618,7 @@ fn open_conn() -> anyhow::Result<Database> {
     // DuckDB's equivalent returns one JSON value, so cast it to JSON[] for
     // compatibility with queries that immediately UNNEST the result.
     conn.execute_batch(
-        "CREATE MACRO json_extract_array(input_json, json_path := '$') AS (
+        "CREATE OR REPLACE TEMP MACRO json_extract_array(input_json, json_path := '$') AS (
             cast_to_type(
               list_transform(json_extract(input_json, json_path)::JSON[], value -> CAST(value AS VARCHAR)),
               [input_json][1:0]
@@ -1750,12 +1761,12 @@ pub fn execute_query(req: ExecuteRequest) -> anyhow::Result<()> {
 
     let variables = req.variables.unwrap_or_default();
 
-    if let Some(setup) = &req.setup_sql {
-        if !setup.trim().is_empty() {
-            info!("Executing setup SQL");
-            let setup_sql = apply_variables(setup, &variables);
-            conn.execute_batch(&setup_sql)?;
-        }
+    if let Some(setup) = &req.setup_sql
+        && !setup.trim().is_empty()
+    {
+        info!("Executing setup SQL");
+        let setup_sql = apply_variables(setup, &variables);
+        conn.execute_batch(&setup_sql)?;
     }
 
     let sql = apply_variables(&req.sql, &variables);
@@ -1810,11 +1821,11 @@ pub fn execute_query_returning(req: QueryRequest) -> anyhow::Result<QueryOutput>
         &url_style,
     )?;
 
-    if let Some(setup) = &req.setup_sql {
-        if !setup.trim().is_empty() {
-            info!("Executing setup SQL");
-            crate::stage_cache::run_setup(&conn, setup)?;
-        }
+    if let Some(setup) = &req.setup_sql
+        && !setup.trim().is_empty()
+    {
+        info!("Executing setup SQL");
+        crate::stage_cache::run_setup(&conn, setup)?;
     }
 
     info!("Executing query SQL: {}", req.sql);

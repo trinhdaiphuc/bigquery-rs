@@ -1,34 +1,20 @@
 services:
-  floci:
-    image: floci/floci:latest
-    container_name: floci
-    ports:
-      - "4566:4566"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./data:/app/data
-    environment:
-      - FLOCI_STORAGE_HOST_PERSISTENT_PATH=${PWD}/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:4566/_floci/health"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-
-  floci-duck:
+  # BigQuery REST emulator: DuckDB store + in-process BigQuery SQL translator, on :4588.
+  # `docker compose -p bq-local up -d bigquery`; data stays in ~/.local/share/bq-local (BQ_LOCAL_DATA overrides).
+  bigquery:
     build:
       context: .
+      dockerfile: Dockerfile.stagecache
       args:
-        - BUILD_PROFILE=debug
-    container_name: floci-duck
-    ports:
-      - "3000:3000"
+        JOBS: 2
+    image: bigquery-rs:local
     environment:
-      - FLOCI_DUCK_LOG=info
-      - FLOCI_DUCK_S3_REGION=us-east-1
-      - FLOCI_DUCK_S3_ACCESS_KEY=flociadmin
-      - FLOCI_DUCK_S3_SECRET_KEY=flociadmin
-    depends_on:
-      floci:
-        condition: service_healthy
+      FLOCI_DUCK_PORT: "4588"
+      FLOCI_DUCK_DATA: /data
+      FLOCI_DUCK_LOG: info
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 2
+    ports: ["127.0.0.1:4588:4588"]
+    volumes: ["${BQ_LOCAL_DATA:-${HOME}/.local/share/bq-local}:/data"]
+

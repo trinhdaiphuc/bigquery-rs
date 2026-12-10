@@ -148,10 +148,10 @@ fn save(conn: &Connection, dir: &Path, file: &Path, prefix: &str, stmt: &str, ta
     let detached = conn.execute_batch(&format!("DETACH {WRITE_ALIAS};"));
     if let Err(e) = written.and(detached) {
         for leftover in [tmp.clone(), tmp.with_extension("duckdb.wal")] {
-            if let Err(rm) = std::fs::remove_file(&leftover) {
-                if rm.kind() != std::io::ErrorKind::NotFound {
-                    warn!(file = %leftover.display(), error = %rm, "Could not remove a temporary stage cache file");
-                }
+            if let Err(rm) = std::fs::remove_file(&leftover)
+                && rm.kind() != std::io::ErrorKind::NotFound
+            {
+                warn!(file = %leftover.display(), error = %rm, "Could not remove a temporary stage cache file");
             }
         }
         return Err(e.into());
@@ -161,10 +161,11 @@ fn save(conn: &Connection, dir: &Path, file: &Path, prefix: &str, stmt: &str, ta
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if name.starts_with(prefix) && path != file {
-            if let Err(e) = std::fs::remove_file(&path) {
-                warn!(file = %path.display(), error = %e, "Could not remove an old stage cache file");
-            }
+        if name.starts_with(prefix)
+            && path != file
+            && let Err(e) = std::fs::remove_file(&path)
+        {
+            warn!(file = %path.display(), error = %e, "Could not remove an old stage cache file");
         }
     }
     Ok(())

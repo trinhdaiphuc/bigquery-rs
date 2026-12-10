@@ -1,15 +1,6 @@
 # Makefile for floci-duck development
 
-.PHONY: dev-infra stop-infra run test-athena test-firehose clean
-
-# Starts the local Floci infrastructure
-dev-infra:
-	docker-compose up -d floci
-	./duck-test init
-
-# Stops the local Floci infrastructure
-stop-infra:
-	docker-compose stop floci
+.PHONY: run test-athena test-firehose clean
 
 # Runs the sidecar locally (Native performance, no Docker overhead)
 # Note: Use localhost:9000 in your tests when running natively
