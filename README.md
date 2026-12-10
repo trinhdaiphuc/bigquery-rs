@@ -1,48 +1,62 @@
-# Floci Duck
+# bigquery-rs
 
-[![Release](https://github.com/floci-io/floci-duck/actions/workflows/release.yml/badge.svg)](https://github.com/floci-io/floci-duck/actions/workflows/release.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+A local BigQuery emulator for running tests: point a BigQuery client (dbt, Airflow, Cube, the
+Google SDKs) at `http://localhost:4588` with `BIGQUERY_EMULATOR_HOST` and it serves the BigQuery
+REST API on DuckDB. It is a test tool, not a BigQuery replacement: fixture-sized data, one
+process, no auth (any token is accepted).
 
-A lightweight DuckDB-powered executor sidecar for [Floci](https://github.com/floci-io/floci). It provides an HTTP interface to execute SQL queries using DuckDB, with built-in support for S3-compatible storage via the `httpfs` extension.
+> **Origin.** This is a fork of [floci-duck](https://github.com/floci-io/floci-duck) that carries
+> only the BigQuery part of [floci-gcp](https://github.com/floci-io/floci-gcp), ported to Rust for
+> running locally. The other floci-gcp services (Pub/Sub, GCS, IAM, ...) are not ported, and the
+> Java translator is replaced by an in-process Rust port. The original floci-duck DuckDB sidecar API
+> (`/execute`, `/query`, Athena/Firehose modes) is still in the binary and is documented
+> [below](#duckdb-sidecar-api-inherited-from-floci-duck); `FLOCI_DUCK_*` names are kept from it.
 
-## Features
+## What it serves
 
-- **DuckDB Integration**: Leverages the high-performance DuckDB engine.
-- **S3 Support**: Built-in integration with S3-compatible storage.
-- **Firehose Mode**: Direct SQL execution for DDL/DML operations.
-- **Athena Mode**: Automated query result export to S3 in CSV format (similar to AWS Athena).
-- **S3 Select Mode**: Execute a query and return rows as JSON via `/query`.
-- **BigQuery compatibility functions**: Built-in shims cover FarmHash, IP/`BYTES` helpers, HLL++ sketches, JSON arrays, and `TO_JSON_STRING`-style serialization.
-- **Parquet Support**: Read and write Parquet files directly from/to S3.
-- **Correlation ID Tracing**: Every request is tagged with a correlation ID propagated through all log lines.
-- **Lightweight**: Written in Rust for minimal overhead and high performance.
+- `/bigquery/v2/projects/{p}/datasets`, `.../datasets/{d}`, `.../datasets/{d}/tables`, `.../tables/{t}`
+- `.../tables/{t}/insertAll`, `.../tables/{t}/data`
+- `.../queries`, `.../queries/{job}`, `.../jobs` (insert, list), `.../jobs/{job}` (get, cancel, delete)
+- `/upload/bigquery/v2/projects/{p}/jobs` (load jobs, multipart and resumable)
+- Scripts, DML, DDL, `MERGE`, `INFORMATION_SCHEMA`, dbt's `insert_overwrite` and `priority` options.
 
-## Getting Started
+Storage is one DuckDB file per project under `FLOCI_DUCK_DATA` (dataset = schema, table = table),
+so data survives restarts. BigQuery SQL is translated to DuckDB SQL in-process
+(`src/bq/translator`). Known gaps: `copy` jobs and loads from `gs://`, Storage Read/Write gRPC;
+`NUMERIC / INT64` returns FLOAT64, so money digits differ past ~15 significant digits.
 
-### Prerequisites
-
-- [Docker](https://www.docker.com/) and [Docker Compose](https://docs.docker.com/compose/)
-- Alternatively, [Rust](https://www.rust-lang.org/) for local development.
-
-### Running with Docker Compose
-
-The easiest way to get started is using the provided `docker-compose.yml`, which spins up both Floci and Floci Duck.
-
-```bash
-docker-compose up --build
-```
-
-The executor will be available at `http://localhost:3000`.
-
-### Local Build and Run
-
-The build needs `protoc` (provided by the `protobuf-compiler` package on Debian/Ubuntu) because
-the `zetasketch-rs` dependency generates its protobuf bindings at compile time.
+## Run
 
 ```bash
-cargo build --release
-./target/release/floci-duck
+docker compose -p bq-local up -d bigquery     # ghcr.io/trinhdaiphuc/bigquery-rs:<tag>, :4588
+export BIGQUERY_EMULATOR_HOST=http://localhost:4588
 ```
+
+Data lives in `~/.local/share/bq-local` (`BQ_LOCAL_DATA` overrides). Delete `<project>.duckdb*`
+there to start from zero. Release images are built by `.github/workflows/release.yml` on a
+`X.Y.Z` tag and published to `ghcr.io/trinhdaiphuc/bigquery-rs`.
+
+From source (needs `protoc`, from the `protobuf-compiler` package, for `zetasketch-rs`):
+
+```bash
+cargo build --release -j 2
+FLOCI_DUCK_PORT=4588 FLOCI_DUCK_DATA=$HOME/.local/share/bq-local ./target/release/floci-duck
+```
+
+## Tests
+
+- `cargo test`: unit tests, plus `golden_cases`, which replays the 6085 calls recorded from the
+  Java translator in `rust/spec/translator/cases.jsonl` and requires an exact match. How to
+  record them again: `rust/spec/translator/README.md`.
+- `TRANSLATOR_GOLDEN_PRIVATE=<file> cargo test golden_private_corpus` replays a private corpus of
+  real queries kept outside this repository.
+
+---
+
+# DuckDB sidecar API (inherited from floci-duck)
+
+The rest of this document describes the original floci-duck sidecar endpoints, unchanged by the
+BigQuery port.
 
 ### Startup behaviour
 
