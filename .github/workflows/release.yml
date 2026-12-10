@@ -48,13 +48,13 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Strip binary
-        run: strip target/${{ matrix.target }}/release/floci-duck
+        run: strip target/${{ matrix.target }}/release/bigquery-rs
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: floci-duck-${{ matrix.arch }}
-          path: target/${{ matrix.target }}/release/floci-duck
+          name: bigquery-rs-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release/bigquery-rs
           retention-days: 1
 
   # ── Push multi-arch Docker image ──────────────────────────────────────────
@@ -74,13 +74,13 @@ jobs:
       - name: Download amd64 binary
         uses: actions/download-artifact@v8
         with:
-          name: floci-duck-amd64
+          name: bigquery-rs-amd64
           path: bin/amd64/
 
       - name: Download arm64 binary
         uses: actions/download-artifact@v8
         with:
-          name: floci-duck-arm64
+          name: bigquery-rs-arm64
           path: bin/arm64/
 
       - name: Set up Docker Buildx

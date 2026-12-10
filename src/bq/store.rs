@@ -15,7 +15,7 @@ pub struct Store {
 
 impl Store {
     pub fn open() -> anyhow::Result<Self> {
-        let dir = std::env::var_os("FLOCI_DUCK_DATA").map(PathBuf::from);
+        let dir = std::env::var_os("BQ_DATA").map(PathBuf::from);
         if let Some(d) = &dir {
             std::fs::create_dir_all(d)?;
         }

@@ -1,22 +1,15 @@
-# Makefile for floci-duck development
+# Makefile for bigquery-rs development
 
-.PHONY: run test-athena test-firehose clean
+.PHONY: run watch docker-dev
 
-# Runs the sidecar locally (Native performance, no Docker overhead)
-# Note: Use localhost:9000 in your tests when running natively
+# Runs the emulator natively on :4588, data in ~/.local/share/bq-local
 run:
-	FLOCI_DUCK_LOG=info cargo run
+	BQ_LOG=info BQ_DATA=$(HOME)/.local/share/bq-local cargo run -j 2
 
-# Runs the sidecar locally with automatic re-compilation (Requires cargo-watch)
+# Runs with automatic re-compilation (requires cargo-watch)
 watch:
 	cargo watch -x run
 
-# Quick integration test (Native mode)
-# Overrides S3_ENDPOINT to localhost for native execution
-test-native:
-	S3_ENDPOINT="http://localhost:9000" ./test_floci.sh
-
-# Full Docker-based development loop
-# (Uses the Dockerfile but without the release/static constraints if preferred)
+# Builds and starts the docker compose service
 docker-dev:
-	docker-compose up --build
+	docker compose -p bq-local up -d --build bigquery
