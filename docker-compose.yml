@@ -8,11 +8,11 @@ services:
       args:
         JOBS: 2
     # Pinned release from .github/workflows/release.yml; `build` makes it locally when not pulled.
-    image: ghcr.io/trinhdaiphuc/bigquery-rs:0.0.1
+    image: ghcr.io/trinhdaiphuc/bigquery-rs:0.0.2
     environment:
-      FLOCI_DUCK_PORT: "4588"
-      FLOCI_DUCK_DATA: /data
-      FLOCI_DUCK_LOG: info
+      BQ_PORT: "4588"
+      BQ_DATA: /data
+      BQ_LOG: info
     mem_limit: 1536m
     memswap_limit: 1536m
     cpus: 2
