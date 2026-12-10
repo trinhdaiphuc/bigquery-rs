@@ -1,6 +1,6 @@
 # Decisions: port floci-gcp BigQuery to Rust inside floci-duck
 
-Reference: `~/projects/trinhdaiphuc/floci-gcp` branch `perf-fixes` (403b8f70).
+Reference: floci-gcp branch `perf-fixes` (403b8f70), no longer checked out; its translator changes and recorder are in `spec/translator/floci-gcp-oracle.patch`.
 
 ## ADR-001: Port only BigQuery
 Status: accepted (2026-12-09)
