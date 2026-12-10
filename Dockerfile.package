@@ -1,7 +1,7 @@
 FROM gcr.io/distroless/cc-debian13
 ARG TARGETARCH
 
-COPY --chmod=0755 bin/${TARGETARCH}/floci-duck /floci-duck
+COPY --chmod=0755 bin/${TARGETARCH}/bigquery-rs /bigquery-rs
 
-EXPOSE 3000
-ENTRYPOINT ["/floci-duck"]
+EXPOSE 4588
+ENTRYPOINT ["/bigquery-rs"]

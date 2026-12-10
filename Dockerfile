@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y \
     pkg-config \
     protobuf-compiler
 
-WORKDIR /usr/src/floci-duck
+WORKDIR /usr/src/bigquery-rs
 
 # Copy project files
 COPY Cargo.toml Cargo.lock ./
@@ -19,13 +19,13 @@ COPY src ./src
 RUN cargo build --release
 
 # Strip the binary
-RUN strip target/release/floci-duck
+RUN strip target/release/bigquery-rs
 
 # Stage 2: Final
 FROM gcr.io/distroless/cc-debian13
 
 # Copy the binary
-COPY --from=builder --chmod=0755 /usr/src/floci-duck/target/release/floci-duck /floci-duck
+COPY --from=builder --chmod=0755 /usr/src/bigquery-rs/target/release/bigquery-rs /bigquery-rs
 
-EXPOSE 3000
-ENTRYPOINT ["/floci-duck"]
+EXPOSE 4588
+ENTRYPOINT ["/bigquery-rs"]

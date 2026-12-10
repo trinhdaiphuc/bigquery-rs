@@ -7,10 +7,11 @@ process, no auth (any token is accepted).
 
 > **Origin.** This is a fork of [floci-duck](https://github.com/floci-io/floci-duck) that carries
 > only the BigQuery part of [floci-gcp](https://github.com/floci-io/floci-gcp), ported to Rust for
-> running locally. The other floci-gcp services (Pub/Sub, GCS, IAM, ...) are not ported, and the
-> Java translator is replaced by an in-process Rust port. The original floci-duck DuckDB sidecar API
-> (`/execute`, `/query`, Athena/Firehose modes) is still in the binary and is documented
-> [below](#duckdb-sidecar-api-inherited-from-floci-duck); `FLOCI_DUCK_*` names are kept from it.
+> running locally. The other floci-gcp services (Pub/Sub, GCS, IAM, ...) are not ported, the
+> Java translator is replaced by an in-process Rust port, and floci-duck's S3 sidecar API
+> (`/execute`, `/query`, Athena/Firehose modes) is removed. The `floci_*` SQL helpers, the
+> `__floci` metadata schema and the "floci BigQuery emulator" error texts keep their names because
+> the recorded translator cases depend on them.
 
 ## What it serves
 
@@ -20,7 +21,7 @@ process, no auth (any token is accepted).
 - `/upload/bigquery/v2/projects/{p}/jobs` (load jobs, multipart and resumable)
 - Scripts, DML, DDL, `MERGE`, `INFORMATION_SCHEMA`, dbt's `insert_overwrite` and `priority` options.
 
-Storage is one DuckDB file per project under `FLOCI_DUCK_DATA` (dataset = schema, table = table),
+Storage is one DuckDB file per project under `BQ_DATA` (dataset = schema, table = table),
 so data survives restarts. BigQuery SQL is translated to DuckDB SQL in-process
 (`src/bq/translator`). Known gaps: `copy` jobs and loads from `gs://`, Storage Read/Write gRPC;
 `NUMERIC / INT64` returns FLOAT64, so money digits differ past ~15 significant digits.
@@ -40,7 +41,7 @@ From source (needs `protoc`, from the `protobuf-compiler` package, for `zetasket
 
 ```bash
 cargo build --release -j 2
-FLOCI_DUCK_PORT=4588 FLOCI_DUCK_DATA=$HOME/.local/share/bq-local ./target/release/floci-duck
+BQ_DATA=$HOME/.local/share/bq-local ./target/release/bigquery-rs
 ```
 
 ## Tests
@@ -51,36 +52,19 @@ FLOCI_DUCK_PORT=4588 FLOCI_DUCK_DATA=$HOME/.local/share/bq-local ./target/releas
 - `TRANSLATOR_GOLDEN_PRIVATE=<file> cargo test golden_private_corpus` replays a private corpus of
   real queries kept outside this repository.
 
----
+## Configuration
 
-# DuckDB sidecar API (inherited from floci-duck)
-
-The rest of this document describes the original floci-duck sidecar endpoints, unchanged by the
-BigQuery port.
-
-### Startup behaviour
-
-On startup, floci-duck runs a **preflight check** that installs the `httpfs` and `icu` DuckDB
-extensions to local disk. This ensures every subsequent request can load the extension instantly
-without a network download.
-
-```
-INFO floci_duck::executor: Preflight: installing DuckDB extensions...
-INFO floci_duck::executor: Preflight: DuckDB extensions installed successfully
-INFO floci_duck: Starting floci-duck sidecar on 0.0.0.0:3000
-```
-
-If the preflight fails (for example, there is no network on first boot), a warning is logged and
-`httpfs` is installed on the first request that needs S3 access.
-
----
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `BQ_PORT` | `4588` | HTTP port. |
+| `BQ_DATA` | in-memory | Directory for the DuckDB files, one per project. Unset keeps everything in memory. |
+| `BQ_LOG` | `info` | Log filter (`tracing` `EnvFilter` syntax, e.g. `debug`). |
+| `BQ_EXT_DIR` | DuckDB default | DuckDB extension directory, for offline use. |
 
 ## SQL compatibility helpers
 
-Each request receives a fresh in-memory DuckDB connection with the following compatibility
-helpers registered. Function names are case-insensitive, as in DuckDB. They are intended for
-SQL translated from BigQuery; the `floci_` names below are also available when issuing DuckDB SQL
-directly.
+Every DuckDB connection the store opens registers these helpers; the translator emits them for
+the BigQuery functions DuckDB lacks. Function names are case-insensitive, as in DuckDB.
 
 | Helper | Inputs and behavior |
 | :--- | :--- |
@@ -107,304 +91,6 @@ SELECT
   floci_to_json_string({'at': TIMESTAMPTZ '2024-01-02 03:04:05+00'});
 ```
 
----
-
-## API Reference
-
-### GET `/health`
-
-Returns `200 OK` with body `OK`. Used for liveness checks.
-
----
-
-### POST `/query`
-
-Executes a SQL query and returns the result rows as a JSON array. Useful for reading data from S3 (CSV, Parquet, JSON) or running analytical queries inline.
-
-#### Request Body
-
-> **Note**: S3 credentials are optional if the corresponding `FLOCI_DUCK_S3_*` environment variables are set.
-
-| Field | Type | Description |
-| :--- | :--- | :--- |
-| `sql` | String | The SQL query to execute. |
-| `s3_endpoint` | String | S3-compatible endpoint (e.g., `http://floci:4566`). |
-| `s3_region` | String (Optional) | S3 region. Defaults to `FLOCI_DUCK_S3_REGION` or `us-east-1`. |
-| `s3_access_key` | String (Optional) | S3 access key ID. |
-| `s3_secret_key` | String (Optional) | S3 secret access key. |
-| `s3_use_ssl` | Boolean (Optional) | Use SSL. Auto-detected from the endpoint scheme if omitted. |
-| `s3_url_style` | String (Optional) | `path` or `vhost`. Default: `path`. |
-| `setup_sql` | String (Optional) | SQL executed before the main query — use it to create views, temp tables, or load extensions. |
-| `typed_values` | Boolean (Optional) | Encode row values losslessly (see below). Default: `false`. |
-| `followup_sql` | String (Optional) | A second statement run after `sql` in the same session; its result is returned as `followup` (`{ "columns": [...], "rows": [...] }`). Useful to read a table a DML statement just changed. |
-| `arrow_ipc` | Boolean (Optional) | Return the `sql` result as Arrow IPC instead of JSON rows: `arrow.schema` is a base64 encapsulated IPC schema message and each `arrow.batches[i].data` a base64 encapsulated record batch message (with its `row_count`). `rows` is empty. |
-
-#### Response Body
-
-```json
-{
-  "status": "success",
-  "columns": [
-    { "name": "id", "type": "INTEGER" },
-    { "name": "name", "type": "VARCHAR" },
-    { "name": "amount", "type": "DECIMAL(10,2)" }
-  ],
-  "rows": [
-    { "id": 1, "name": "Alice", "amount": 99.5 },
-    { "id": 2, "name": "Bob",   "amount": 150.0 }
-  ]
-}
-```
-
-`columns` lists every result column in order, with its DuckDB SQL type as `DESCRIBE` prints it
-(`DECIMAL(38,9)`, `TIMESTAMP WITH TIME ZONE`, `INTEGER[]`, `STRUCT("x" INTEGER)`, ...). It is
-present even when the query returns no rows.
-
-On error, `status` is `"error"` and `message` contains the details. The `columns` and `rows` fields are omitted on error.
-
-#### Value encoding
-
-By default, values keep the original encoding: numbers and strings as JSON scalars, decimals as
-JSON numbers (floating point), and dates, timestamps, intervals, lists and structs as a
-placeholder naming their Arrow type. Existing callers rely on this, so it does not change.
-
-With `"typed_values": true`, every value is encoded without loss:
-
-| DuckDB type | JSON value |
-| :--- | :--- |
-| integers, `BOOLEAN`, `VARCHAR` | number, boolean, string |
-| `FLOAT`, `DOUBLE` | number; `"NaN"`, `"Infinity"`, `"-Infinity"` for non-finite values |
-| `DECIMAL`, `HUGEINT` | exact decimal string, e.g. `"1.250000000"` |
-| `DATE`, `TIME` | `"2024-01-02"`, `"03:04:05.123456"` |
-| `TIMESTAMP` | ISO-8601 without offset, e.g. `"2024-01-02T03:04:05.5"` |
-| `TIMESTAMP WITH TIME ZONE` | ISO-8601 UTC instant, e.g. `"2024-01-02T03:04:05.5Z"` |
-| `BLOB` | base64 string |
-| `LIST`, `STRUCT` | JSON array, JSON object (nested values follow the same rules) |
-| `MAP` | array of `{"key": ..., "value": ...}` |
-
-#### Example: Read a Parquet file from S3
-
-```json
-{
-  "sql": "SELECT * FROM 's3://my-bucket/data/sales.parquet' WHERE amount > 100",
-  "s3_endpoint": "http://floci:4566"
-}
-```
-
-#### Example: Query with `setup_sql`
-
-Use `setup_sql` to define a view or register a data source before the main query runs. Both statements execute within the same DuckDB session.
-
-```json
-{
-  "sql": "SELECT region, SUM(amount) AS total FROM sales GROUP BY region",
-  "s3_endpoint": "http://floci:4566",
-  "setup_sql": "CREATE VIEW sales AS SELECT * FROM 's3://my-bucket/data/sales.parquet';"
-}
-```
-
----
-
-### POST `/execute`
-
-Executes a SQL statement with no row output (fire-and-forget). Supports two modes:
-
-- **Firehose mode** — runs any SQL directly (DDL, DML, COPY, etc.)
-- **Athena mode** — wraps the SQL in a `COPY … TO … FORMAT CSV` and writes results to S3
-
-#### Request Body
-
-> **Note**: S3 credentials are optional if the corresponding `FLOCI_DUCK_S3_*` environment variables are set.
-
-| Field | Type | Description |
-| :--- | :--- | :--- |
-| `sql` | String | The SQL statement to execute. |
-| `s3_endpoint` | String | S3-compatible endpoint (e.g., `http://floci:4566`). |
-| `s3_region` | String (Optional) | S3 region. Defaults to `FLOCI_DUCK_S3_REGION` or `us-east-1`. |
-| `s3_access_key` | String (Optional) | S3 access key ID. |
-| `s3_secret_key` | String (Optional) | S3 secret access key. |
-| `s3_use_ssl` | Boolean (Optional) | Use SSL. Auto-detected from the endpoint scheme if omitted. |
-| `s3_url_style` | String (Optional) | `path` or `vhost`. Default: `path`. |
-| `output_s3_path` | String (Optional) | If provided, enables **Athena Mode** — results are exported to this S3 path as CSV. |
-| `variables` | Map (Optional) | Key-value pairs substituted into the SQL as `{{key}}` placeholders. |
-
-#### Response Body
-
-```json
-{ "status": "success" }
-```
-
-On error, `status` is `"error"` and `message` contains the details.
-
-#### Example: Firehose Mode (Direct SQL)
-
-```json
-{
-  "sql": "CREATE TABLE users AS SELECT * FROM read_csv_auto('s3://bucket/data.csv');",
-  "s3_endpoint": "http://floci:4566"
-}
-```
-
-#### Example: Athena Mode (Query with S3 Output)
-
-```json
-{
-  "sql": "SELECT name, count(*) FROM users GROUP BY 1",
-  "s3_endpoint": "http://floci:4566",
-  "s3_region": "us-east-1",
-  "output_s3_path": "s3://results-bucket/report.csv"
-}
-```
-
-#### Example: Variable substitution
-
-```json
-{
-  "sql": "SELECT * FROM 's3://my-bucket/{{env}}/data.parquet'",
-  "s3_endpoint": "http://floci:4566",
-  "variables": { "env": "production" }
-}
-```
-
----
-
-## Configuration
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `FLOCI_DUCK_PORT` | `3000` | Port the server listens on. |
-| `FLOCI_DUCK_LOG` | `info` | Log level (`error`, `warn`, `info`, `debug`, `trace`). |
-| `FLOCI_DUCK_EXT_DIR` | _(DuckDB default)_ | Override the DuckDB extension directory (useful in Docker to persist extensions across restarts). |
-| `FLOCI_DUCK_S3_REGION` | `us-east-1` | Default S3 region. |
-| `FLOCI_DUCK_S3_ACCESS_KEY` | `flociadmin` | Default S3 access key ID. |
-| `FLOCI_DUCK_S3_SECRET_KEY` | `flociadmin` | Default S3 secret access key. |
-| `FLOCI_DUCK_S3_USE_SSL` | auto | Default SSL usage. Auto-detected from the endpoint scheme if not set. |
-| `FLOCI_DUCK_S3_URL_STYLE` | `path` | Default S3 URL style (`path` or `vhost`). |
-
----
-
-## Observability
-
-### Correlation ID
-
-Every request is assigned a **correlation ID** — either taken from the incoming `x-correlation-id` header or auto-generated as a UUID v4. The ID is propagated through every log line produced by that request, including logs emitted deep inside the executor.
-
-#### Log format
-
-The correlation ID appears as a bare value inside the span context — no `key=` prefix:
-
-```
-INFO execute{0232f4ad-4ea6-4b24-99e9-4f478998b848}: floci_duck::handlers: Received execute request
-INFO execute{0232f4ad-4ea6-4b24-99e9-4f478998b848}: floci_duck::executor: Configuring S3: endpoint=floci:4566, region=us-east-1
-INFO execute{0232f4ad-4ea6-4b24-99e9-4f478998b848}: floci_duck::executor: Firehose mode detected. Running raw SQL.
-INFO execute{0232f4ad-4ea6-4b24-99e9-4f478998b848}: floci_duck::executor: Executing final SQL: SELECT ...
-INFO execute{0232f4ad-4ea6-4b24-99e9-4f478998b848}: floci_duck::handlers: Query executed successfully
-
-INFO query{3e4adc71-366f-4cf7-8ce9-41d441d7e755}: floci_duck::handlers: Received query request
-INFO query{3e4adc71-366f-4cf7-8ce9-41d441d7e755}: floci_duck::executor: Configuring S3: endpoint=floci:4566, region=us-east-1
-INFO query{3e4adc71-366f-4cf7-8ce9-41d441d7e755}: floci_duck::executor: Executing query SQL: SELECT * FROM ...
-INFO query{3e4adc71-366f-4cf7-8ce9-41d441d7e755}: floci_duck::executor: Query returned 4 rows
-INFO query{3e4adc71-366f-4cf7-8ce9-41d441d7e755}: floci_duck::handlers: Query returned 4 rows
-```
-
-#### Passing a correlation ID from the client
-
-```bash
-curl -X POST http://localhost:3000/query \
-  -H "Content-Type: application/json" \
-  -H "x-correlation-id: my-trace-id-123" \
-  -d '{ "sql": "SELECT 1", "s3_endpoint": "http://floci:4566" }'
-```
-
-If the header is omitted, a UUID v4 is generated automatically.
-
----
-
-## Development
-
-### Testing
-
-`duck-test` is the integration test CLI for floci-duck. It covers all endpoints and scenarios in named suites.
-
-#### Prerequisites
-
-- A running floci-duck server (`make run` or `docker-compose up`)
-- `jq` and `curl` (always required)
-- `aws` CLI (required for `init`, `parquet`, and `validate` suites)
-
-#### Quick start
-
-```bash
-# Run all test suites
-./duck-test all
-
-# Run specific suites
-./duck-test health query
-./duck-test parquet --bucket my-bucket
-
-# Verbose output (prints full JSON responses)
-./duck-test all -v
-```
-
-#### Suites
-
-| Suite | What it tests |
-| :--- | :--- |
-| `init` | Creates the S3 bucket and lists resources |
-| `health` | Server liveness (`GET /health`) |
-| `query` | `/query` endpoint — basic SELECT, NULLs, numeric types, column types, `setup_sql`, `typed_values`, `followup_sql`, `arrow_ipc`, correlation ID, error handling |
-| `execute` | `/execute` endpoint — firehose mode, athena mode (CSV → S3), variable substitution |
-| `parquet` | Full S3 round-trip: write Parquet, SELECT *, filter, aggregate, DESCRIBE schema |
-| `http` | `httpfs` extension loads and S3 settings are applied |
-| `validate` | Downloads the latest result file from S3 and prints it |
-| `all` | Runs every suite in order |
-
-#### Options
-
-```
-./duck-test [OPTIONS] <SUITE> [SUITE...]
-
-  --url URL              floci-duck server URL        [default: http://localhost:3000]
-  --s3-endpoint URL      S3 endpoint (server-facing)  [default: http://floci:4566]
-  --s3-endpoint-cli URL  S3 endpoint (aws CLI / host) [default: http://localhost:4566]
-  --s3-region REGION     S3 region                    [default: us-east-1]
-  --s3-access-key KEY    S3 access key                [default: flociadmin]
-  --s3-secret-key KEY    S3 secret key                [default: flociadmin]
-  --bucket BUCKET        S3 bucket name               [default: test-bucket]
-  -v, --verbose          Print full response bodies
-  -h, --help             Show help
-```
-
-All options can also be set via environment variables (`FLOCI_DUCK_URL`, `FLOCI_DUCK_S3_ENDPOINT`, etc.).
-
-#### Example output
-
-```
-duck-test  →  http://localhost:3000  |  S3: http://floci:4566
-
-══ health ══
-  [PASS] /health → 200 OK
-
-══ parquet  (S3 round-trip) ══
-  [PASS] write parquet to S3
-  [PASS] SELECT * from parquet
-        row count: 4 (expected 4)
-  [PASS] parquet filter WHERE amount > 100
-  [PASS] parquet aggregate SUM/COUNT
-        total=4 (expected 4), revenue=492.25 (expected 492.25)
-  [PASS] parquet DESCRIBE schema
-
-══════════════════════════════
-  PASS: 6     FAIL: 0     SKIP: 0
-══════════════════════════════
-```
-
----
-
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details (or MIT if not present).
-
-## Related Projects
-
-- [Floci](https://github.com/floci-io/floci): The main Floci project.
